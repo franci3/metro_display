@@ -2,20 +2,18 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <WiFiClient.h>
-#include <ArduinoJson.h>
 #include <SPI.h>
 #include <Wire.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_SSD1306.h>
 #include <PxMatrix.h>
 #include "secrets.h"
+#include "time.h"
+#include <string.h>
 
-const char* ssid = WIFI_SSID;
-const char* password = WIFI_PASSWORD;
-const char* serverUrl = SERVER_URL;
-const char* basicAuthUsername = BASIC_AUTH_USER;
-const char* basicAuthPassword = BASIC_AUTH_PASS;
-
+const char *ssid = WIFI_SSID;
+const char *password = WIFI_PASSWORD;
+const char *serverUrl = SERVER_URL;
+const char *basicAuthUsername = BASIC_AUTH_USER;
+const char *basicAuthPassword = BASIC_AUTH_PASS;
 
 #include <Ticker.h>
 Ticker display_ticker;
@@ -27,7 +25,7 @@ Ticker display_ticker;
 #define P_E 0
 #define P_OE 2
 
-PxMATRIX display(64,32,P_LAT, P_OE,P_A,P_B,P_C,P_D);
+PxMATRIX display(64, 32, P_LAT, P_OE, P_A, P_B, P_C, P_D);
 
 uint16_t myRED = display.color565(255, 0, 0);
 uint16_t myGREEN = display.color565(0, 255, 0);
@@ -38,9 +36,9 @@ uint16_t myCYAN = display.color565(0, 255, 255);
 uint16_t myMAGENTA = display.color565(255, 0, 255);
 uint16_t myBLACK = display.color565(0, 0, 0);
 
-uint16_t myCOLORS[8]={myRED,myGREEN,myBLUE,myWHITE,myYELLOW,myCYAN,myMAGENTA,myBLACK};
+uint16_t myCOLORS[8] = {myRED, myGREEN, myBLUE, myWHITE, myYELLOW, myCYAN, myMAGENTA, myBLACK};
 
-uint8_t display_draw_time=60;
+uint8_t display_draw_time = 60;
 
 unsigned long previousMillis = 0;
 
@@ -49,6 +47,9 @@ const long interval = 60000;
 int leaveIn = 0;
 
 String fromStop;
+
+char timeBuffer [20];
+char dateBuffer [20];
 
 void display_updater()
 {
@@ -63,27 +64,65 @@ void display_update_enable(bool is_enable)
     display_ticker.detach();
 }
 
-void resetDisplay() {
+void resetDisplay()
+{
   display.clearDisplay();
   display.setCursor(0, 0);
 }
 
-void writeTimeToDisplay();
-
-void writeTimeToDisplay() {
-  resetDisplay();
-  display.setTextSize(1);
-  display.print("Leave in: ");
-  display.setTextSize(2);
-  display.print(leaveIn);
-  display.setTextSize(1);
-  display.println(" min");
-  display.setCursor(0, 20);
-  display.print("-> ");
-  display.print(fromStop);
+void setTimezone(String timezone){
+  Serial.printf("  Setting Timezone to %s\n",timezone.c_str());
+  setenv("TZ",timezone.c_str(),1);
+  tzset();
 }
 
-void setup() {
+void initTime(String timezone){
+  struct tm timeinfo;
+
+  Serial.println("Setting up time");
+  configTime(0, 0, "pool.ntp.org");
+  if(!getLocalTime(&timeinfo)){
+    Serial.println("  Failed to obtain time");
+    return;
+  }
+  Serial.println("  Got the time from NTP");
+  setTimezone(timezone);
+}
+
+void printLocalTime(time_t& time){
+  struct tm * timeinfo;
+  timeinfo = localtime (&time);
+  resetDisplay();
+  display.setTextSize(1);
+  display.setCursor(1, 1);
+  strftime (dateBuffer,20,"%a%e",timeinfo);
+  display.print(dateBuffer);
+  display.setCursor(1, 10);
+  strftime (timeBuffer,20,"%X",timeinfo);
+  display.print(timeBuffer);
+}
+
+void enableWifi()
+{
+  display.println("Connecting WiFi...");
+
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED)
+  {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nWiFi connected");
+
+  if (WiFi.status() == WL_CONNECTED)
+  {
+   
+  Serial.println("Wifi Connected");
+  }
+}
+
+void setup()
+{
   Serial.begin(9600);
 
   display.begin(16);
@@ -92,64 +131,13 @@ void setup() {
   display.setTextColor(myWHITE);
   display.setTextSize(1);
   display_update_enable(true);
-  display.println("Connecting WiFi...");
-
-  WiFi.begin(ssid, password);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println("\nWiFi connected");
-
-  if (WiFi.status() == WL_CONNECTED) {
-    WiFiClientSecure client;
-    client.setInsecure();
-    HTTPClient http;
-
-    Serial.println("Making Request...");
-    http.begin(client, serverUrl);
-
-    http.setAuthorization(basicAuthUsername, basicAuthPassword);
-
-    int httpCode = http.GET();
-
-    if (httpCode > 0) {
-      if (httpCode == HTTP_CODE_OK) {
-        String payload = http.getString();
-        Serial.println(payload);
-        JsonDocument doc;
-
-        DeserializationError error = deserializeJson(doc, payload);
-
-        if (!error) {
-          leaveIn = doc["leave_in_minutes"];
-          fromStop = doc["from_stop"].as<String>();;
-          writeTimeToDisplay();
-        } else {
-          Serial.print("deserializeJson() failed: ");
-          Serial.println(error.c_str());
-          display.clearDisplay();
-          display.setCursor(0, 0);
-          display.println("JSON Error");
-          display.display();
-        }
-      }
-    } else {
-      Serial.printf("[HTTP] GET... failed, error: %s\n", http.errorToString(httpCode).c_str());
-      display.clearDisplay();
-      display.setCursor(0, 0);
-      display.println("HTTP Error");
-    }
-    http.end();
-  }
+  enableWifi();
+  initTime("CET-1CEST,M3.5.0,M10.5.0/3");
 }
 
-void loop() {
-  unsigned long currentMillis = millis();
-
-  if (currentMillis - previousMillis >= interval) {
-    previousMillis = currentMillis;
-    leaveIn--;
-    writeTimeToDisplay();
-  }
+void loop()
+{
+  time_t now = time(nullptr);
+  printLocalTime(now);
+  delay(1000);
 }
